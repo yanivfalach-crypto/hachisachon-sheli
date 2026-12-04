@@ -43,6 +43,9 @@ function loadState(today = new Date(), storage = globalThis.localStorage) {
 
 function saveState(state, storage = globalThis.localStorage) {
   storage.setItem(KEY, JSON.stringify(state));
+  if (root.SavingsSync && root.SavingsSync.afterSave && !root.SavingsSync.isApplying()) {
+    root.SavingsSync.afterSave(state);
+  }
 }
 
   root.SavingsStorage = { loadState: loadState, saveState: saveState };

@@ -1,4 +1,4 @@
-var CACHE = 'my-savings-v5';
+var CACHE = 'my-savings-v6';
 var ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ var ASSETS = [
   './manifest.webmanifest',
   './js/logic.js',
   './js/storage.js',
+  './js/sync.js',
   './js/ui.js',
   './js/app.js',
   './icons/icon-192.png',
@@ -35,6 +36,7 @@ self.addEventListener('activate', function (event) {
 
 self.addEventListener('fetch', function (event) {
   if (event.request.method !== 'GET') return;
+  if (new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(networkFirst(event.request));
 });
 

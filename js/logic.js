@@ -192,9 +192,88 @@ function parseRate(raw) {
 function balanceAgorot(transactions) {
   let total = 0;
   for (const tx of transactions) {
+    if (tx.deleted) continue;
     total += tx.type === 'withdrawal' ? -tx.amountAgorot : tx.amountAgorot;
   }
   return total;
+}
+
+function sha256(ascii) {
+  function rotate(value, amount) {
+    return (value >>> amount) | (value << (32 - amount));
+  }
+  const k = [];
+  const iv = [];
+  const composite = {};
+  for (let candidate = 2; k.length < 64; candidate += 1) {
+    if (composite[candidate]) continue;
+    for (let i = 0; i < 313; i += candidate) composite[i] = candidate;
+    iv.push((candidate ** 0.5 * 4294967296) | 0);
+    k.push((candidate ** (1 / 3) * 4294967296) | 0);
+  }
+  const bitLength = ascii.length * 8;
+  let padded = `${ascii}\x80`;
+  while ((padded.length % 64) !== 56) padded += '\x00';
+  const words = [];
+  for (let i = 0; i < padded.length; i += 1) {
+    words[i >> 2] = (words[i >> 2] || 0) | (padded.charCodeAt(i) << ((3 - i) % 4) * 8);
+  }
+  words[words.length] = (bitLength / 4294967296) | 0;
+  words[words.length] = bitLength;
+  const hash = iv.slice(0, 8);
+  for (let j = 0; j < words.length;) {
+    const w = words.slice(j, j += 16);
+    const old = hash.slice(0, 8);
+    const next = hash.slice(0, 8);
+    for (let i = 0; i < 64; i += 1) {
+      const w15 = w[i - 15];
+      const w2 = w[i - 2];
+      const a = next[0];
+      const e = next[4];
+      const extra = (i < 16) ? w[i] : (
+        w[i - 16]
+        + (rotate(w15, 7) ^ rotate(w15, 18) ^ (w15 >>> 3))
+        + w[i - 7]
+        + (rotate(w2, 17) ^ rotate(w2, 19) ^ (w2 >>> 10))
+      ) | 0;
+      w[i] = extra;
+      const temp1 = (next[7]
+        + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25))
+        + ((e & next[5]) ^ ((~e) & next[6]))
+        + k[i]
+        + extra) | 0;
+      const temp2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22))
+        + ((a & next[1]) ^ (a & next[2]) ^ (next[1] & next[2]))) | 0;
+      next.unshift((temp1 + temp2) | 0);
+      next[4] = (next[4] + temp1) | 0;
+      next.pop();
+    }
+    for (let i = 0; i < 8; i += 1) hash[i] = (next[i] + old[i]) | 0;
+  }
+  return hash.map((word) => {
+    let part = '';
+    for (let shift = 3; shift >= 0; shift -= 1) {
+      const bite = (word >> (shift * 8)) & 255;
+      part += (bite < 16 ? '0' : '') + bite.toString(16);
+    }
+    return part;
+  }).join('');
+}
+
+function hashPin(pin) {
+  return sha256(`my-savings:${pin}`);
+}
+
+function pinMatches(entered, stored) {
+  const pin = validatePin(entered);
+  if (!pin.ok || !stored) return false;
+  if (/^\d{4}$/.test(stored)) return pin.pin === stored;
+  return hashPin(pin.pin) === String(stored).toLowerCase();
+}
+
+function autoCreditId(childId, month, type) {
+  const suffix = type === 'interest' ? 'interest' : 'deposit';
+  return `auto-${childId}-${month}-${suffix}`;
 }
 
 function remainingAgorot(balance, goal) {
@@ -363,23 +442,46 @@ function applyManualTransaction(child, input, now = new Date()) {
 }
 
 function hasCredit(transactions, type, month) {
-  return transactions.some((tx) => tx.type === type && tx.creditMonth === month);
+  return transactions.some((tx) => !tx.deleted && tx.type === type && tx.creditMonth === month);
 }
 
-function makeAutoTx(type, amountAgorot, month) {
+function makeAutoTx(childId, type, amountAgorot, month) {
   const date = creditDate(month);
   return {
-    id: createId(),
+    id: autoCreditId(childId, month, type),
     type,
     amountAgorot,
     date,
     note: '',
     creditMonth: month,
+    deleted: false,
     createdAt: type === 'interest' ? `${date}T00:00:01.000Z` : `${date}T00:00:02.000Z`,
   };
 }
 
+function preferTx(a, b) {
+  const aTime = a.createdAt || '';
+  const bTime = b.createdAt || '';
+  if (aTime !== bTime) return aTime > bTime ? a : b;
+  if (a.deleted || b.deleted) return { ...(b.deleted ? b : a), deleted: true };
+  return b;
+}
+
+function normalizeTransactionList(childId, transactions) {
+  const byId = new Map();
+  for (const tx of transactions || []) {
+    let next = { ...tx, deleted: Boolean(tx.deleted) };
+    if ((next.type === 'monthly' || next.type === 'interest') && next.creditMonth) {
+      next = { ...next, id: autoCreditId(childId, next.creditMonth, next.type) };
+    }
+    const prev = byId.get(next.id);
+    byId.set(next.id, prev ? preferTx(prev, next) : next);
+  }
+  return [...byId.values()];
+}
+
 function catchUpChild(child, today, options) {
+  child = { ...child, transactions: normalizeTransactionList(child.id, child.transactions) };
   if (!child.settledThrough) return { child, added: [] };
   const eligible = eligibleMonth(today);
   if (compareMonths(child.settledThrough, eligible) >= 0) return { child, added: [] };
@@ -399,13 +501,13 @@ function catchUpChild(child, today, options) {
     if (!skipInterest && !hasCredit(existing, 'interest', month) && child.annualRateHundredths > 0) {
       const interest = interestAgorot(balance, child.annualRateHundredths);
       if (interest > 0) {
-        added.push(makeAutoTx('interest', interest, month));
+        added.push(makeAutoTx(child.id, 'interest', interest, month));
         balance += interest;
       }
     }
     skipInterest = false;
     if (!hasCredit(existing, 'monthly', month) && child.monthlyDepositAgorot > 0) {
-      added.push(makeAutoTx('monthly', child.monthlyDepositAgorot, month));
+      added.push(makeAutoTx(child.id, 'monthly', child.monthlyDepositAgorot, month));
       balance += child.monthlyDepositAgorot;
     }
     lastDone = month;
@@ -443,6 +545,7 @@ function updateAllowance(child, monthlyDepositAgorot, annualRateHundredths, toda
   if (!next.settledThrough && (monthlyDepositAgorot > 0 || annualRateHundredths > 0)) {
     next = settleChild(next, today).child;
   }
+  next.updatedAt = new Date().toISOString();
   return next;
 }
 
@@ -453,11 +556,13 @@ function settleState(state, today) {
     const before = balanceAgorot(child.transactions);
     const result = settleChild(child, today);
     const after = balanceAgorot(result.child.transactions);
-    if (result.added.length > 0 || result.child.settledThrough !== child.settledThrough) changed = true;
+    const cursorMoved = result.child.settledThrough !== child.settledThrough;
+    if (result.added.length > 0 || cursorMoved) changed = true;
     if (result.added.length > 0 && before < child.goal.amountAgorot && after >= child.goal.amountAgorot) {
       celebrations.push(child.id);
     }
-    return result.child;
+    if (!cursorMoved) return result.child;
+    return { ...result.child, settledUpdatedAt: new Date().toISOString() };
   });
   return {
     state: changed ? { ...state, children } : state,
@@ -473,7 +578,7 @@ function fail(error) {
 function sanitizeTx(tx) {
   if (!tx || typeof tx !== 'object') return fail('תנועה בגיבוי לא תקינה');
   const id = String(tx.id || '');
-  if (!id || id.length > 80) return fail('תנועה בגיבוי לא תקינה');
+  if (!id || id.length > 120) return fail('תנועה בגיבוי לא תקינה');
   if (!TX_TYPES.has(tx.type)) return fail('סוג תנועה בגיבוי לא מוכר');
   if (!Number.isInteger(tx.amountAgorot) || tx.amountAgorot <= 0 || tx.amountAgorot > 100_000_000) {
     return fail('סכום בגיבוי לא תקין');
@@ -503,6 +608,7 @@ function sanitizeTx(tx) {
       note: note.note,
       creditMonth,
       createdAt,
+      deleted: Boolean(tx.deleted),
     },
   };
 }
@@ -536,22 +642,25 @@ function sanitizeChild(raw) {
     return fail('חודש זיכוי בגיבוי לא תקין');
   }
   if (!Array.isArray(raw.transactions)) return fail('היסטוריה בגיבוי לא תקינה');
+  const sourceTransactions = normalizeTransactionList(id, raw.transactions);
   const transactions = [];
   const ids = new Set();
   const credits = new Set();
   let running = 0;
-  for (const tx of raw.transactions) {
+  for (const tx of sourceTransactions) {
     const clean = sanitizeTx(tx);
     if (!clean.ok) return clean;
     if (ids.has(clean.tx.id)) return fail('יש תנועה כפולה בגיבוי');
     ids.add(clean.tx.id);
-    if (clean.tx.creditMonth) {
+    if (clean.tx.creditMonth && !clean.tx.deleted) {
       const key = `${clean.tx.type}:${clean.tx.creditMonth}`;
       if (credits.has(key)) return fail('יש זיכוי חודשי כפול בגיבוי');
       credits.add(key);
     }
-    running += clean.tx.type === 'withdrawal' ? -clean.tx.amountAgorot : clean.tx.amountAgorot;
-    if (running < 0) return fail('ההיסטוריה בגיבוי מורידה את הקופה מתחת לאפס');
+    if (!clean.tx.deleted) {
+      running += clean.tx.type === 'withdrawal' ? -clean.tx.amountAgorot : clean.tx.amountAgorot;
+      if (running < 0) return fail('ההיסטוריה בגיבוי מורידה את הקופה מתחת לאפס');
+    }
     transactions.push(clean.tx);
   }
   return {
@@ -565,6 +674,8 @@ function sanitizeChild(raw) {
       monthlyDepositAgorot: raw.monthlyDepositAgorot,
       annualRateHundredths: raw.annualRateHundredths,
       settledThrough,
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+      settledUpdatedAt: typeof raw.settledUpdatedAt === 'string' ? raw.settledUpdatedAt : '',
       transactions,
     },
   };
@@ -588,9 +699,10 @@ function sanitizeState(input) {
   let pin = input.pin;
   if (pin == null || pin === '') pin = null;
   else {
-    const parsed = validatePin(String(pin));
-    if (!parsed.ok) return fail('הקוד בגיבוי לא תקין');
-    pin = parsed.pin;
+    const text = String(pin).trim();
+    if (/^\d{4}$/.test(text)) pin = text;
+    else if (/^[0-9a-f]{64}$/i.test(text)) pin = text.toLowerCase();
+    else return fail('הקוד בגיבוי לא תקין');
   }
   if (!Array.isArray(input.children) || input.children.length !== 4) {
     return fail('הגיבוי צריך להכיל ארבעה ילדים');
@@ -605,8 +717,67 @@ function sanitizeState(input) {
     children.push(child.child);
   }
   if (seen.size !== 4) return fail('חסר פרופיל בגיבוי');
-  return { ok: true, state: { version: 1, app: 'my-savings', pin, children } };
+  return {
+    ok: true,
+    state: {
+      version: 1,
+      app: 'my-savings',
+      pin,
+      pinUpdatedAt: typeof input.pinUpdatedAt === 'string' ? input.pinUpdatedAt : '',
+      children,
+    },
+  };
 }
 
-  return { CREDIT_DAY, MAX_CATCH_UP_MONTHS, CHILD_IDS, defaultState, formatMonth, eligibleMonth, nextMonth, previousMonth, compareMonths, creditDate, todayISO, formatDate, formatHebrewMonth, formatAgorot, formatAgorotInput, formatRate, parseMoney, parseRate, balanceAgorot, remainingAgorot, progressPercent, interestAgorot, projectBalance, forecastFrom, forecastChild, nextCreditDateISO, validateName, validatePin, validateDate, validateNote, createId, applyManualTransaction, catchUpChild, settleChild, updateAllowance, settleState, migrateLegacyNames, sanitizeState };
+function isNewerStamp(candidate, current) {
+  if (!candidate) return false;
+  if (!current) return true;
+  return candidate > current;
+}
+
+function laterMonth(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  return compareMonths(a, b) >= 0 ? a : b;
+}
+
+function mergeChildRecord(local, remote) {
+  if (!local) return remote;
+  if (!remote) {
+    return { ...local, transactions: normalizeTransactionList(local.id, local.transactions) };
+  }
+  const base = isNewerStamp(remote.updatedAt, local.updatedAt) ? remote : local;
+  const other = base === remote ? local : remote;
+  const settledThrough = laterMonth(local && local.settledThrough, remote && remote.settledThrough);
+  const settledUpdatedAt = [local && local.settledUpdatedAt, remote && remote.settledUpdatedAt]
+    .filter(Boolean)
+    .sort()
+    .pop() || '';
+  return {
+    ...other,
+    ...base,
+    id: (local || remote).id,
+    settledThrough,
+    settledUpdatedAt,
+    transactions: normalizeTransactionList(
+      (local || remote).id,
+      [...((local && local.transactions) || []), ...((remote && remote.transactions) || [])],
+    ),
+  };
+}
+
+function mergeCloud(local, remote) {
+  const remoteNewerPin = isNewerStamp(remote.pinUpdatedAt, local.pinUpdatedAt);
+  return {
+    ...local,
+    pin: remoteNewerPin && remote.pin ? remote.pin : local.pin,
+    pinUpdatedAt: remoteNewerPin ? (remote.pinUpdatedAt || '') : (local.pinUpdatedAt || ''),
+    children: CHILD_IDS.map((id) => mergeChildRecord(
+      local.children.find((child) => child.id === id),
+      (remote.children || []).find((child) => child.id === id),
+    )),
+  };
+}
+
+  return { CREDIT_DAY, MAX_CATCH_UP_MONTHS, CHILD_IDS, defaultState, formatMonth, eligibleMonth, nextMonth, previousMonth, compareMonths, creditDate, todayISO, formatDate, formatHebrewMonth, formatAgorot, formatAgorotInput, formatRate, parseMoney, parseRate, balanceAgorot, remainingAgorot, progressPercent, interestAgorot, projectBalance, forecastFrom, forecastChild, nextCreditDateISO, validateName, validatePin, validateDate, validateNote, createId, applyManualTransaction, catchUpChild, settleChild, updateAllowance, settleState, migrateLegacyNames, sanitizeState, hashPin, pinMatches, autoCreditId, normalizeTransactionList, mergeCloud };
 });

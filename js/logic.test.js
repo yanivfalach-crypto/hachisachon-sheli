@@ -17,6 +17,10 @@
   var remainingAgorot = logic.remainingAgorot;
   var sanitizeState = logic.sanitizeState;
   var migrateLegacyNames = logic.migrateLegacyNames;
+  var hashPin = logic.hashPin;
+  var pinMatches = logic.pinMatches;
+  var autoCreditId = logic.autoCreditId;
+  var mergeCloud = logic.mergeCloud;
   var settleChild = logic.settleChild;
   var updateAllowance = logic.updateAllowance;
   var validateName = logic.validateName;
@@ -312,6 +316,79 @@ function runTests() {
     eq(forecast.inTwelveMonths.rows[0].month, '2026-07');
     eq(forecast.inTwelveMonths.rows[0].interestAgorot, interestAgorot(10000, 1200));
     eq(forecast.inTwelveMonths.rows[0].depositAgorot, 5000);
+  });
+
+  test('מזהה זיכוי אוטומטי קבוע, ומיזוג לא מכפיל חודש', () => {
+    const child = makeChild({
+      monthlyDepositAgorot: 5000,
+      annualRateHundredths: 0,
+      transactions: [seedDeposit(1000, '2026-05-02')],
+    });
+    const opened = settleChild(child, day(2026, 5, 4));
+    eq(opened.added[0].id, autoCreditId('aviv', '2026-05', 'monthly'));
+    const otherDevice = {
+      ...opened.child,
+      transactions: [
+        ...opened.child.transactions,
+        {
+          id: 'random-old',
+          type: 'monthly',
+          amountAgorot: 5000,
+          date: '2026-05-01',
+          note: '',
+          creditMonth: '2026-05',
+          deleted: false,
+          createdAt: '2026-05-01T00:00:02.000Z',
+        },
+      ],
+    };
+    const localState = defaultState();
+    localState.children[0] = opened.child;
+    const merged = mergeCloud(localState, { children: [otherDevice], pin: null, pinUpdatedAt: '' });
+    const monthly = merged.children[0].transactions.filter((tx) => tx.type === 'monthly' && !tx.deleted);
+    eq(monthly.length, 1);
+    eq(monthly[0].id, autoCreditId('aviv', '2026-05', 'monthly'));
+    eq(monthly[0].amountAgorot, 5000);
+    eq(balanceAgorot(merged.children[0].transactions), 1000 + 5000);
+  });
+
+  test('מיזוג ילדים לפי זמן עדכון, ומחיקה לא נספרת ביתרה', () => {
+    const local = defaultState();
+    local.pin = '1234';
+    local.pinUpdatedAt = '2026-05-01T00:00:00.000Z';
+    local.children[0].name = 'אביב שלי';
+    local.children[0].updatedAt = '2026-06-01T00:00:00.000Z';
+    local.children[0].transactions = [seedDeposit(4000, '2026-05-02')];
+    const remoteChild = {
+      ...local.children[0],
+      name: 'אבי',
+      updatedAt: '2026-07-01T00:00:00.000Z',
+      transactions: [
+        {
+          id: 'gone',
+          type: 'deposit',
+          amountAgorot: 100,
+          date: '2026-04-01',
+          note: '',
+          creditMonth: null,
+          deleted: true,
+          createdAt: '2026-04-01T00:00:00.000Z',
+        },
+      ],
+    };
+    const remote = {
+      pin: hashPin('5678'),
+      pinUpdatedAt: '2026-08-01T00:00:00.000Z',
+      children: [remoteChild],
+    };
+    const merged = mergeCloud(local, remote);
+    eq(merged.children[0].name, 'אבי');
+    eq(merged.pin, hashPin('5678'));
+    assert(pinMatches('5678', merged.pin));
+    assert(!pinMatches('1234', merged.pin));
+    eq(balanceAgorot(merged.children[0].transactions), 4000);
+    eq(hashPin('1234'), hashPin('1234'));
+    assert(hashPin('1234') !== hashPin('1235'));
   });
 
   test('חודשים שבהם הסכום היה אפס לא משולמים אחר כך', () => {

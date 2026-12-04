@@ -18,6 +18,7 @@
   var updateAllowance = root.SavingsLogic.updateAllowance;
   var validateName = root.SavingsLogic.validateName;
   var validatePin = root.SavingsLogic.validatePin;
+  var pinMatches = root.SavingsLogic.pinMatches;
   var loadState = root.SavingsStorage.loadState;
   var saveState = root.SavingsStorage.saveState;
 const AVATARS = ['🦊', '🐻', '🦁', '🦄', '🐼', '🐸', '🐧', '🐱', '🐶', '🐨', '🐯', '🐰'];
@@ -218,6 +219,7 @@ function renderHome() {
         el('div', {},
           el('h1', { class: 'title', text: 'החסכון שלי' }),
           el('p', { class: 'sub', text: 'בחרו את השם שלכם' }),
+          syncPill(),
         ),
       ),
       el('button', {
@@ -270,6 +272,7 @@ function renderChild(child) {
       el('div', { class: 'avatar xl', attrs: { 'aria-hidden': 'true' }, text: child.avatar }),
       el('h1', { class: 'who', text: child.name }),
       el('p', { class: 'eyebrow', text: 'יש בקופה' }),
+      syncPill(),
       el('p', { class: `balance${pulseId === child.id ? ' pop' : ''}` }, money(formatAgorot(balance))),
     ),
     reached ? el('div', { class: burst ? 'cheer burst' : 'cheer' },
@@ -360,7 +363,7 @@ function forecastRow(row, maxBalance) {
 }
 
 function historyList(child) {
-  const items = [...child.transactions].sort((a, b) => {
+  const items = child.transactions.filter((tx) => !tx.deleted).sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? 1 : -1;
     const autoA = a.type === 'interest' || a.type === 'monthly';
     const autoB = b.type === 'interest' || b.type === 'monthly';
@@ -414,7 +417,7 @@ function renderGate() {
 function submitGate(event) {
   event.preventDefault();
   const pin = validatePin(gateDraft);
-  if (!pin.ok || pin.pin !== state.pin) {
+  if (!pin.ok || !pinMatches(pin.pin, state.pin)) {
     errors = { gate: pin.ok ? 'הקוד לא נכון' : pin.error };
     render();
     return;
@@ -433,8 +436,10 @@ function renderParent() {
       el('h1', { class: 'title', text: 'אזור ההורים' }),
     ),
     el('p', { class: 'sub', text: 'כאן קובעים קוד, הפקדה חודשית ותשואה. הילדים לא משנים את זה.' }),
+    syncPill(),
     pinSection(),
     promiseSection(),
+    syncSection(),
     backupSection(),
     el('section', { class: 'block' },
       el('h2', { class: 'section-title', text: 'התקנה' }),
@@ -487,7 +492,7 @@ function pinSection() {
 function submitPin(event) {
   event.preventDefault();
   const nextErrors = {};
-  if (state.pin && pinDraft.current !== state.pin) nextErrors.current = 'הקוד הנוכחי לא נכון';
+  if (state.pin && !pinMatches(pinDraft.current, state.pin)) nextErrors.current = 'הקוד הנוכחי לא נכון';
   const nextPin = validatePin(pinDraft.next);
   const confirm = validatePin(pinDraft.confirm);
   if (!nextPin.ok) nextErrors.next = nextPin.error;
@@ -498,7 +503,7 @@ function submitPin(event) {
     render();
     return;
   }
-  state = { ...state, pin: nextPin.pin };
+  state = { ...state, pin: nextPin.pin, pinUpdatedAt: new Date().toISOString() };
   saveState(state);
   pinDraft = { current: '', next: '', confirm: '' };
   parentUnlocked = true;
@@ -589,6 +594,85 @@ function submitPromises(event) {
   render();
 }
 
+function syncPill() {
+  if (!root.SavingsSync || !root.SavingsSync.getConfig().url) return null;
+  const status = root.SavingsSync.getStatus();
+  const label = status === 'error' ? 'שגיאה' : status === 'pending' ? 'ממתין' : 'מסונכרן';
+  return el('p', { class: `sync-pill ${status}`, text: label });
+}
+
+let syncDraft = null;
+let syncMessage = '';
+
+function ensureSyncDraft() {
+  if (syncDraft) return;
+  const config = root.SavingsSync ? root.SavingsSync.getConfig() : { url: '', key: '' };
+  syncDraft = { url: config.url || '', key: config.key || '' };
+}
+
+function syncSection() {
+  ensureSyncDraft();
+  return el('section', { class: 'block' },
+    el('h2', { class: 'section-title', text: 'סנכרון לענן' }),
+    el('p', { class: 'fine', text: 'שומר את הקופה בגיליון גוגל, כדי שכל המכשירים במשפחה יראו אותו דבר. בלי זה הכל נשאר רק בטלפון, גם בלי אינטרנט.' }),
+    el('form', { class: 'stack', on: { submit: saveSyncConfig } },
+      labeledInput({
+        id: 'sync-url',
+        label: 'כתובת הגיליון',
+        value: syncDraft.url,
+        error: errors.syncUrl,
+        extra: { dir: 'ltr' },
+        onInput: (value) => { syncDraft.url = value; },
+      }),
+      labeledInput({
+        id: 'sync-key',
+        label: 'מפתח משפחתי',
+        value: syncDraft.key,
+        error: errors.syncKey,
+        extra: { dir: 'ltr' },
+        onInput: (value) => { syncDraft.key = value; },
+      }),
+      el('button', { type: 'submit', class: 'btn btn-parent', text: 'לשמור' }),
+    ),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'btn btn-ghost', text: 'בדיקת חיבור', on: { click: testSync } }),
+      el('button', { type: 'button', class: 'btn btn-parent', text: 'סנכרון עכשיו', on: { click: () => root.SavingsSync.syncNow() } }),
+    ),
+    syncMessage ? el('p', { class: 'fine', text: syncMessage }) : null,
+  );
+}
+
+function saveSyncConfig(event) {
+  event.preventDefault();
+  const url = syncDraft.url.trim();
+  const key = syncDraft.key.trim();
+  const nextErrors = {};
+  if (!url.startsWith('https://')) nextErrors.syncUrl = 'צריך כתובת שמתחילה ב-https://';
+  if (!key) nextErrors.syncKey = 'צריך את המפתח המשפחתי';
+  if (Object.keys(nextErrors).length) {
+    errors = nextErrors;
+    render();
+    return;
+  }
+  errors = {};
+  root.SavingsSync.saveConfig({ url, key });
+  syncMessage = 'נשמר במכשיר הזה.';
+  announce('הגדרות הסנכרון נשמרו');
+  render();
+}
+
+function testSync() {
+  syncMessage = 'בודקים חיבור…';
+  render();
+  root.SavingsSync.testConnection().then(() => {
+    syncMessage = 'החיבור עובד.';
+    render();
+  }).catch(() => {
+    syncMessage = 'לא הצלחנו להתחבר. בדקו את הכתובת ואת המפתח.';
+    render();
+  });
+}
+
 function backupSection() {
   const input = el('input', {
     type: 'file',
@@ -654,7 +738,7 @@ function confirmImport(event) {
   event.preventDefault();
   if (state.pin) {
     const pin = validatePin(sheet.pin);
-    if (!pin.ok || pin.pin !== state.pin) {
+    if (!pin.ok || !pinMatches(pin.pin, state.pin)) {
       errors = { importPin: pin.ok ? 'הקוד לא נכון' : pin.error };
       render();
       return;
@@ -797,7 +881,7 @@ function submitTx(event) {
   if (!child) return;
   if (sheet.type === 'withdrawal') {
     const pin = validatePin(sheet.draft.pin);
-    if (!pin.ok || pin.pin !== state.pin) {
+    if (!pin.ok || !pinMatches(pin.pin, state.pin)) {
       errors = { pin: pin.ok ? 'הקוד לא נכון' : pin.error };
       render();
       return;
@@ -922,6 +1006,7 @@ function submitEdit(event) {
     avatar: sheet.draft.avatar,
     color: sheet.draft.color.toLowerCase(),
     goal: { name: goalName.name, amountAgorot: goalAmount.agorot, icon: sheet.draft.icon },
+    updatedAt: new Date().toISOString(),
   };
   state = withChild(updated);
   saveState(state);
@@ -1081,5 +1166,14 @@ function lockIcon() {
   return svg(`<svg class="lock" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`);
 }
 
-  root.SavingsApp = { start: start };
+  function getState() { return state; }
+  function replaceState(next) {
+    state = next;
+    if (root.SavingsSync) root.SavingsSync.beginApply();
+    saveState(state);
+    if (root.SavingsSync) root.SavingsSync.endApply(state);
+    render();
+  }
+  function onSyncChange() { render(); }
+  root.SavingsApp = { start: start, getState: getState, replaceState: replaceState, onSyncChange: onSyncChange };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
