@@ -23,7 +23,7 @@ const TEMPLATE = {
   children: [
     childTemplate('aviv', 'אביב', '#c65312', '🦊', 'אופניים', 50000, '🚲'),
     childTemplate('ziv', 'זיו', '#0c7f6b', '🐻', 'לגו', 20000, '🧱'),
-    childTemplate('naomi', 'נעמי', '#2f6fbe', '🦁', 'כדור', 15000, '⚽'),
+    childTemplate('naomi', 'נעם', '#2f6fbe', '🦁', 'כדור', 15000, '⚽'),
     childTemplate('daniela', 'דניאלה', '#d23b6e', '🦄', 'ספרים', 12000, '📚'),
   ],
 };
@@ -504,6 +504,17 @@ function sanitizeChild(raw) {
   };
 }
 
+function migrateLegacyNames(state) {
+  let changed = false;
+  const children = state.children.map((child) => {
+    if (child.name !== 'נעמי') return child;
+    changed = true;
+    return { ...child, name: 'נעם' };
+  });
+  if (!changed) return { state, changed: false };
+  return { state: { ...state, children }, changed: true };
+}
+
 function sanitizeState(input) {
   if (!input || typeof input !== 'object') return fail('הקובץ לא נראה כמו גיבוי של החסכון שלי');
   if (input.version !== 1) return fail('הקובץ לא נראה כמו גיבוי של החסכון שלי');
@@ -531,5 +542,5 @@ function sanitizeState(input) {
   return { ok: true, state: { version: 1, app: 'my-savings', pin, children } };
 }
 
-  return { CREDIT_DAY, MAX_CATCH_UP_MONTHS, CHILD_IDS, defaultState, formatMonth, eligibleMonth, nextMonth, previousMonth, compareMonths, creditDate, todayISO, formatDate, formatHebrewMonth, formatAgorot, formatAgorotInput, formatRate, parseMoney, parseRate, balanceAgorot, remainingAgorot, progressPercent, interestAgorot, projectBalance, nextCreditDateISO, validateName, validatePin, validateDate, validateNote, createId, applyManualTransaction, catchUpChild, settleChild, updateAllowance, settleState, sanitizeState };
+  return { CREDIT_DAY, MAX_CATCH_UP_MONTHS, CHILD_IDS, defaultState, formatMonth, eligibleMonth, nextMonth, previousMonth, compareMonths, creditDate, todayISO, formatDate, formatHebrewMonth, formatAgorot, formatAgorotInput, formatRate, parseMoney, parseRate, balanceAgorot, remainingAgorot, progressPercent, interestAgorot, projectBalance, nextCreditDateISO, validateName, validatePin, validateDate, validateNote, createId, applyManualTransaction, catchUpChild, settleChild, updateAllowance, settleState, migrateLegacyNames, sanitizeState };
 });

@@ -2,6 +2,7 @@
   var defaultState = root.SavingsLogic.defaultState;
   var sanitizeState = root.SavingsLogic.sanitizeState;
   var settleState = root.SavingsLogic.settleState;
+  var migrateLegacyNames = root.SavingsLogic.migrateLegacyNames;
 const KEY = 'my-savings-v1';
 
 function loadState(today = new Date(), storage = globalThis.localStorage) {
@@ -26,8 +27,9 @@ function loadState(today = new Date(), storage = globalThis.localStorage) {
     if (!clean.ok) {
       return { state: defaultState(), recovered: true, changed: true, celebrations: [] };
     }
-    const settled = settleState(clean.state, today);
-    const changed = settled.changed || JSON.stringify(settled.state) !== raw;
+    const migrated = migrateLegacyNames(clean.state);
+    const settled = settleState(migrated.state, today);
+    const changed = migrated.changed || settled.changed || JSON.stringify(settled.state) !== raw;
     return {
       state: settled.state,
       recovered: false,

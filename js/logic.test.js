@@ -14,6 +14,7 @@
   var projectBalance = logic.projectBalance;
   var remainingAgorot = logic.remainingAgorot;
   var sanitizeState = logic.sanitizeState;
+  var migrateLegacyNames = logic.migrateLegacyNames;
   var settleChild = logic.settleChild;
   var updateAllowance = logic.updateAllowance;
   var validateName = logic.validateName;
@@ -60,11 +61,33 @@ function runTests() {
   const tests = [];
   const test = (name, fn) => tests.push({ name, fn });
 
-  test('ארבעת הילדים הם אביב, זיו, נעמי ודניאלה', () => {
+  test('ארבעת הילדים הם אביב, זיו, נעם ודניאלה', () => {
     const kids = defaultState().children;
     eq(kids.map((child) => child.id).join(','), 'aviv,ziv,naomi,daniela');
-    eq(kids.map((child) => child.name).join(','), 'אביב,זיו,נעמי,דניאלה');
-    assert(!kids.some((child) => child.id === 'noam' || child.name === 'נועם'));
+    eq(kids.map((child) => child.name).join(','), 'אביב,זיו,נעם,דניאלה');
+    assert(!kids.some((child) => child.name === 'נעמי' || child.name === 'נועם'));
+  });
+
+  test('שם ברירת מחדל ישן נעמי הופך לנעם בלי לגעת במזהה או בהיסטוריה', () => {
+    const state = defaultState();
+    const original = state.children[2];
+    original.name = 'נעמי';
+    original.transactions = [seedDeposit(2500, '2026-11-02')];
+    const migrated = migrateLegacyNames(state);
+    assert(migrated.changed);
+    eq(migrated.state.children[2].name, 'נעם');
+    eq(migrated.state.children[2].id, original.id);
+    eq(migrated.state.children[2].transactions.length, 1);
+    eq(migrated.state.children[2].transactions[0].amountAgorot, 2500);
+    eq(balanceAgorot(migrated.state.children[2].transactions), 2500);
+    const again = migrateLegacyNames(migrated.state);
+    assert(!again.changed);
+    eq(again.state.children[2].name, 'נעם');
+    const custom = defaultState();
+    custom.children[0].name = 'אביבי';
+    const kept = migrateLegacyNames(custom);
+    assert(!kept.changed);
+    eq(kept.state.children[0].name, 'אביבי');
   });
 
   test('הפקדה מגדילה יתרה ומשיכה מקטינה', () => {
