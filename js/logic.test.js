@@ -12,6 +12,8 @@
   var parseMoney = logic.parseMoney;
   var progressPercent = logic.progressPercent;
   var projectBalance = logic.projectBalance;
+  var forecastFrom = logic.forecastFrom;
+  var forecastChild = logic.forecastChild;
   var remainingAgorot = logic.remainingAgorot;
   var sanitizeState = logic.sanitizeState;
   var migrateLegacyNames = logic.migrateLegacyNames;
@@ -241,16 +243,75 @@ function runTests() {
     });
     const today = day(2026, 12, 2);
     const first = settleChild(child, today);
-    eq(first.added.length, 2);
-    eq(first.added[0].type, 'interest');
-    eq(first.added[0].amountAgorot, 100, 'ריבית על היתרה לפני ההפקדה החודשית');
+    eq(first.added.length, 1);
+    eq(first.added[0].type, 'monthly');
+    eq(first.added[0].amountAgorot, 5000);
     eq(first.added[0].date, '2026-12-01');
-    eq(first.added[1].type, 'monthly');
-    eq(first.added[1].amountAgorot, 5000);
     eq(first.child.settledThrough, '2026-12');
-    assert(!first.added.some((tx) => tx.creditMonth === '2026-11'));
+    assert(!first.added.some((tx) => tx.type === 'interest'));
     const second = settleChild(first.child, today);
     eq(second.added.length, 0);
+  });
+
+  test('הפקדה חודשית היא בדיוק הסכום, והריבית בשורה נפרדת על היתרה שלפניה', () => {
+    const empty = makeChild({ monthlyDepositAgorot: 8000, annualRateHundredths: 1200 });
+    const opened = settleChild(empty, day(2026, 6, 10));
+    eq(opened.added.length, 1, 'ילד חדש בלי יתרה לא מקבל ריבית');
+    eq(opened.added[0].type, 'monthly');
+    eq(opened.added[0].amountAgorot, 8000);
+
+    const seeded = makeChild({
+      monthlyDepositAgorot: 8000,
+      annualRateHundredths: 1200,
+      transactions: [seedDeposit(10000, '2026-06-02')],
+    });
+    const first = settleChild(seeded, day(2026, 6, 10));
+    eq(first.added.filter((tx) => tx.type === 'interest').length, 0, 'פתיחה ראשונה לא מריצה ריבית על כסף שלא היה בחודש');
+    eq(first.added.filter((tx) => tx.type === 'monthly').length, 1);
+    eq(first.added.find((tx) => tx.type === 'monthly').amountAgorot, 8000);
+
+    const next = settleChild(first.child, day(2026, 7, 10));
+    eq(next.added.length, 2);
+    eq(next.added[0].type, 'interest');
+    eq(next.added[1].type, 'monthly');
+    eq(next.added[0].amountAgorot, interestAgorot(18000, 1200), 'ריבית על היתרה לפני ההפקדה');
+    assert(next.added[0].amountAgorot !== interestAgorot(26000, 1200), 'לא על ההפקדה של אותו חודש');
+    eq(next.added[1].amountAgorot, 8000, 'ההפקדה לא כוללת את הריבית');
+    eq(next.added[0].creditMonth, '2026-07');
+    eq(next.added[1].creditMonth, '2026-07');
+  });
+
+  test('תחזית תואמת לזיכוי חודש אחרי חודש', () => {
+    const child = makeChild({
+      monthlyDepositAgorot: 5000,
+      annualRateHundredths: 1200,
+      settledThrough: '2026-06',
+      transactions: [seedDeposit(10000, '2026-06-15')],
+    });
+    const today = day(2026, 6, 20);
+    const forecast = forecastChild(child, today);
+    eq(forecast.nowAgorot, 10000);
+    eq(forecast.yearEnd.rows.length, 6, 'יולי עד דצמבר');
+    eq(forecast.inTwelveMonths.rows.length, 12);
+
+    const throughDecember = settleChild(child, day(2026, 12, 20));
+    eq(balanceAgorot(throughDecember.child.transactions), forecast.yearEnd.balanceAgorot);
+    const yearDeposits = throughDecember.added.filter((tx) => tx.type === 'monthly').reduce((sum, tx) => sum + tx.amountAgorot, 0);
+    const yearInterest = throughDecember.added.filter((tx) => tx.type === 'interest').reduce((sum, tx) => sum + tx.amountAgorot, 0);
+    eq(yearDeposits, forecast.yearEnd.depositsAgorot);
+    eq(yearInterest, forecast.yearEnd.interestAgorot);
+    assert(throughDecember.added.filter((tx) => tx.type === 'monthly').every((tx) => tx.amountAgorot === 5000));
+
+    const throughNextJune = settleChild(child, day(2027, 6, 20));
+    eq(balanceAgorot(throughNextJune.child.transactions), forecast.inTwelveMonths.balanceAgorot);
+    eq(forecast.inTwelveMonths.balanceAgorot, forecastFrom(10000, 5000, 1200, 12).balanceAgorot);
+    const deposits = throughNextJune.added.filter((tx) => tx.type === 'monthly').reduce((sum, tx) => sum + tx.amountAgorot, 0);
+    const interest = throughNextJune.added.filter((tx) => tx.type === 'interest').reduce((sum, tx) => sum + tx.amountAgorot, 0);
+    eq(deposits, forecast.inTwelveMonths.depositsAgorot);
+    eq(interest, forecast.inTwelveMonths.interestAgorot);
+    eq(forecast.inTwelveMonths.rows[0].month, '2026-07');
+    eq(forecast.inTwelveMonths.rows[0].interestAgorot, interestAgorot(10000, 1200));
+    eq(forecast.inTwelveMonths.rows[0].depositAgorot, 5000);
   });
 
   test('חודשים שבהם הסכום היה אפס לא משולמים אחר כך', () => {

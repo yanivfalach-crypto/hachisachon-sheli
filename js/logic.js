@@ -217,14 +217,74 @@ function interestAgorot(balance, annualRateHundredths) {
   return Math.floor((numerator + Math.floor(denominator / 2)) / denominator);
 }
 
-function projectBalance(balance, monthlyDepositAgorot, annualRateHundredths, months) {
+function forecastFrom(balance, monthlyDepositAgorot, annualRateHundredths, steps) {
   let bal = Math.max(0, balance);
   const monthly = Math.max(0, monthlyDepositAgorot);
-  const steps = Math.max(0, months);
-  for (let i = 0; i < steps; i += 1) {
-    bal += interestAgorot(bal, annualRateHundredths) + monthly;
+  const count = Math.max(0, steps);
+  let deposits = 0;
+  let interest = 0;
+  const rows = [];
+  for (let i = 0; i < count; i += 1) {
+    const interestPart = interestAgorot(bal, annualRateHundredths);
+    bal += interestPart + monthly;
+    deposits += monthly;
+    interest += interestPart;
+    rows.push({
+      interestAgorot: interestPart,
+      depositAgorot: monthly,
+      balanceAgorot: bal,
+    });
   }
-  return bal;
+  return {
+    balanceAgorot: bal,
+    depositsAgorot: deposits,
+    interestAgorot: interest,
+    rows,
+  };
+}
+
+function projectBalance(balance, monthlyDepositAgorot, annualRateHundredths, months) {
+  return forecastFrom(balance, monthlyDepositAgorot, annualRateHundredths, months).balanceAgorot;
+}
+
+function upcomingCreditMonths(child, today, limit) {
+  const eligible = eligibleMonth(today);
+  let start;
+  if (!child.settledThrough) {
+    if (child.monthlyDepositAgorot <= 0 && child.annualRateHundredths <= 0) return [];
+    start = eligible;
+  } else {
+    start = nextMonth(child.settledThrough);
+  }
+  const months = [];
+  let month = start;
+  let guard = 0;
+  const cap = Math.max(0, limit);
+  while (months.length < cap && guard < MAX_CATCH_UP_MONTHS) {
+    months.push(month);
+    month = nextMonth(month);
+    guard += 1;
+  }
+  return months;
+}
+
+function forecastChild(child, today) {
+  const balance = balanceAgorot(child.transactions);
+  const monthly = Math.max(0, child.monthlyDepositAgorot);
+  const rate = Math.max(0, child.annualRateHundredths);
+  const yearMonths = upcomingCreditMonths(child, today, 24)
+    .filter((month) => compareMonths(month, formatMonth(today.getFullYear(), 12)) <= 0);
+  const twelveMonths = upcomingCreditMonths(child, today, 12);
+  const pack = (monthIds) => {
+    const forecast = forecastFrom(balance, monthly, rate, monthIds.length);
+    forecast.rows = forecast.rows.map((row, index) => ({ ...row, month: monthIds[index] }));
+    return forecast;
+  };
+  return {
+    nowAgorot: balance,
+    yearEnd: pack(yearMonths),
+    inTwelveMonths: pack(twelveMonths),
+  };
 }
 
 function nextCreditDateISO(child, today) {
@@ -319,7 +379,7 @@ function makeAutoTx(type, amountAgorot, month) {
   };
 }
 
-function catchUpChild(child, today) {
+function catchUpChild(child, today, options) {
   if (!child.settledThrough) return { child, added: [] };
   const eligible = eligibleMonth(today);
   if (compareMonths(child.settledThrough, eligible) >= 0) return { child, added: [] };
@@ -329,17 +389,21 @@ function catchUpChild(child, today) {
   let month = nextMonth(child.settledThrough);
   let lastDone = child.settledThrough;
   let guard = 0;
+  // The month a promise starts has no prior month in the plan, so it does not
+  // earn interest on money that was not sitting there yet. The deposit is recorded alone.
+  let skipInterest = Boolean(options && options.skipOpeningInterest);
 
   while (compareMonths(month, eligible) <= 0 && guard < MAX_CATCH_UP_MONTHS) {
     guard += 1;
     const existing = child.transactions.concat(added);
-    if (!hasCredit(existing, 'interest', month) && child.annualRateHundredths > 0) {
+    if (!skipInterest && !hasCredit(existing, 'interest', month) && child.annualRateHundredths > 0) {
       const interest = interestAgorot(balance, child.annualRateHundredths);
       if (interest > 0) {
         added.push(makeAutoTx('interest', interest, month));
         balance += interest;
       }
     }
+    skipInterest = false;
     if (!hasCredit(existing, 'monthly', month) && child.monthlyDepositAgorot > 0) {
       added.push(makeAutoTx('monthly', child.monthlyDepositAgorot, month));
       balance += child.monthlyDepositAgorot;
@@ -361,10 +425,12 @@ function catchUpChild(child, today) {
 
 function settleChild(child, today) {
   let next = child;
+  let skipOpeningInterest = false;
   if (!next.settledThrough && (next.monthlyDepositAgorot > 0 || next.annualRateHundredths > 0)) {
     next = { ...next, settledThrough: previousMonth(eligibleMonth(today)) };
+    skipOpeningInterest = true;
   }
-  return catchUpChild(next, today);
+  return catchUpChild(next, today, { skipOpeningInterest });
 }
 
 function updateAllowance(child, monthlyDepositAgorot, annualRateHundredths, today) {
@@ -542,5 +608,5 @@ function sanitizeState(input) {
   return { ok: true, state: { version: 1, app: 'my-savings', pin, children } };
 }
 
-  return { CREDIT_DAY, MAX_CATCH_UP_MONTHS, CHILD_IDS, defaultState, formatMonth, eligibleMonth, nextMonth, previousMonth, compareMonths, creditDate, todayISO, formatDate, formatHebrewMonth, formatAgorot, formatAgorotInput, formatRate, parseMoney, parseRate, balanceAgorot, remainingAgorot, progressPercent, interestAgorot, projectBalance, nextCreditDateISO, validateName, validatePin, validateDate, validateNote, createId, applyManualTransaction, catchUpChild, settleChild, updateAllowance, settleState, migrateLegacyNames, sanitizeState };
+  return { CREDIT_DAY, MAX_CATCH_UP_MONTHS, CHILD_IDS, defaultState, formatMonth, eligibleMonth, nextMonth, previousMonth, compareMonths, creditDate, todayISO, formatDate, formatHebrewMonth, formatAgorot, formatAgorotInput, formatRate, parseMoney, parseRate, balanceAgorot, remainingAgorot, progressPercent, interestAgorot, projectBalance, forecastFrom, forecastChild, nextCreditDateISO, validateName, validatePin, validateDate, validateNote, createId, applyManualTransaction, catchUpChild, settleChild, updateAllowance, settleState, migrateLegacyNames, sanitizeState };
 });

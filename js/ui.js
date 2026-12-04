@@ -9,7 +9,8 @@
   var parseMoney = root.SavingsLogic.parseMoney;
   var parseRate = root.SavingsLogic.parseRate;
   var progressPercent = root.SavingsLogic.progressPercent;
-  var projectBalance = root.SavingsLogic.projectBalance;
+  var forecastChild = root.SavingsLogic.forecastChild;
+  var formatHebrewMonth = root.SavingsLogic.formatHebrewMonth;
   var remainingAgorot = root.SavingsLogic.remainingAgorot;
   var sanitizeState = root.SavingsLogic.sanitizeState;
   var settleState = root.SavingsLogic.settleState;
@@ -36,7 +37,7 @@ const TYPE_LABEL = {
   deposit: 'הפקדה',
   withdrawal: 'משיכה',
   monthly: 'הפקדה חודשית',
-  interest: 'ריבית',
+  interest: 'ריבית חודשית',
 };
 
 let state;
@@ -287,7 +288,7 @@ function renderChild(child) {
       dots(percent),
       el('p', { class: 'goal-copy' }, ...goalCopy(child, balance)),
     ),
-    promiseCard(child, balance),
+    forecastCard(child),
     el('div', { class: 'actions' },
       el('button', {
         type: 'button',
@@ -320,26 +321,50 @@ function goalCopy(child, balance) {
   return ['חסרים עוד ', money(formatAgorot(remainingAgorot(balance, child.goal.amountAgorot)))];
 }
 
-function promiseCard(child, balance) {
-  const monthly = child.monthlyDepositAgorot;
-  const rate = child.annualRateHundredths;
-  if (monthly <= 0 && rate <= 0) return null;
-  const future = projectBalance(balance, monthly, rate, 12);
-  let how = 'כל חודש: קודם ריבית על מה שיש, ואז ההפקדה.';
-  if (rate > 0 && monthly <= 0) how = 'כל חודש נכנסת ריבית על מה שכבר בקופה.';
-  if (rate <= 0 && monthly > 0) how = 'כל 1 בחודש נכנס סכום קבוע.';
-  return el('section', { class: 'promise' },
-    rate > 0 ? el('p', { class: 'promise-line' }, 'ההורים הבטיחו ', el('strong', { text: `${formatRate(rate)}%` }), ' בשנה') : null,
-    monthly > 0 ? el('p', { class: 'promise-line' }, 'כל 1 בחודש נכנסים ', money(formatAgorot(monthly))) : null,
-    el('p', { class: 'promise-future' }, 'בעוד שנה בערך ', money(formatAgorot(future))),
-    el('p', { class: 'fine', text: how }),
-    el('p', { class: 'fine', text: 'זה אומדן ל-12 חודשים קדימה, ועדיין לא בקופה.' }),
+function forecastCard(child) {
+  const forecast = forecastChild(child, new Date());
+  const idle = child.monthlyDepositAgorot <= 0 && child.annualRateHundredths <= 0;
+  return el('section', { class: 'promise forecast' },
+    el('h2', { class: 'section-title', text: 'תחזית' }),
+    el('p', { class: 'promise-line' }, 'יש עכשיו ', money(formatAgorot(forecast.nowAgorot))),
+    idle
+      ? el('p', { class: 'fine', text: 'בלי הפקדה חודשית ובלי תשואה, הסכום נשאר כמו שהוא.' })
+      : el('p', { class: 'fine', text: 'קודם ריבית חודשית על מה שכבר בקופה, ואז ההפקדה החודשית. זה עדיין לא בקופה.' }),
+    forecastBlock('עד סוף השנה', forecast.yearEnd),
+    forecastBlock('בעוד 12 חודשים', forecast.inTwelveMonths),
+    forecast.inTwelveMonths.rows.length
+      ? el('ol', { class: 'forecast-list' }, forecast.inTwelveMonths.rows.map((row) => forecastRow(row, forecast.inTwelveMonths.balanceAgorot)))
+      : null,
+  );
+}
+
+function forecastBlock(title, part) {
+  return el('div', { class: 'forecast-block' },
+    el('h3', { class: 'forecast-title', text: title }),
+    el('p', { class: 'promise-future' }, 'יהיו ', money(formatAgorot(part.balanceAgorot))),
+    el('p', { class: 'fine' }, 'מהפקדות ', money(formatAgorot(part.depositsAgorot)), ' · מריבית ', money(formatAgorot(part.interestAgorot))),
+  );
+}
+
+function forecastRow(row, maxBalance) {
+  const width = maxBalance > 0 ? Math.max(4, Math.round((row.balanceAgorot * 100) / maxBalance)) : 0;
+  const bar = el('span', { class: 'mini-bar', attrs: { 'aria-hidden': 'true' } });
+  const fill = el('span');
+  fill.style.width = `${width}%`;
+  bar.append(fill);
+  return el('li', { class: 'mini' },
+    el('span', { class: 'mini-month', text: formatHebrewMonth(row.month).split(' ')[0] }),
+    bar,
+    money(formatAgorot(row.balanceAgorot)),
   );
 }
 
 function historyList(child) {
   const items = [...child.transactions].sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    const autoA = a.type === 'interest' || a.type === 'monthly';
+    const autoB = b.type === 'interest' || b.type === 'monthly';
+    if (autoA && autoB && a.type !== b.type) return a.type === 'interest' ? -1 : 1;
     if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
     return 0;
   });
@@ -487,7 +512,7 @@ function promiseSection() {
   return el('section', { class: 'block' },
     el('h2', { class: 'section-title', text: 'ההבטחה לכל ילד' }),
     el('div', { class: 'explain' },
-      el('p', { text: 'בכל 1 בחודש נכנסת קודם ריבית: התשואה השנתית חלקי 12, על מה שכבר בקופה, מעוגל לאגורה הקרובה. חצי אגורה ומעלה עולה. אחר כך נכנסת ההפקדה החודשית.' }),
+      el('p', { text: 'בחודש הראשון נכנסת רק ההפקדה החודשית, בדיוק הסכום שקבעתם, בלי ריבית. מהחודש שאחריו נכנסת קודם ריבית חודשית: התשואה השנתית חלקי 12, על מה שכבר בקופה לפני ההפקדה, מעוגל לאגורה. אחר כך נכנסת שוב ההפקדה, בנפרד.' }),
       el('p', { text: 'אם לא פותחים את האפליקציה, החודשים שפספסו נכנסים בפתיחה הבאה, פעם אחת. בפעם הראשונה נכנס רק החודש הנוכחי. שינוי סכום או אחוז חל מהחודש הבא; חודש שכבר הגיע הזמן שלו נסגר לפי ההבטחה הקודמת.' }),
       el('p', { text: 'המספר "בעוד שנה" אצל הילד הוא חישוב של 12 חודשים קדימה מהיתרה של עכשיו. זה אומדן, לא כסף שכבר נכנס.' }),
     ),
