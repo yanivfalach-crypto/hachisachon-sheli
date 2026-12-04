@@ -126,21 +126,17 @@ function formatHebrewMonth(ym) {
   return `${HEBREW_MONTHS[month]} ${year}`;
 }
 
+function wholeShekels(agorot) {
+  return Math.floor((Math.abs(agorot) + 50) / 100);
+}
+
 function formatAgorot(agorot) {
-  const negative = agorot < 0;
-  const abs = Math.abs(agorot);
-  const shekels = Math.floor(abs / 100);
-  const cents = abs % 100;
-  const grouped = String(shekels).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const body = cents === 0 ? grouped : `${grouped}.${String(cents).padStart(2, '0')}`;
-  return `${negative ? '-' : ''}₪${body}`;
+  const grouped = String(wholeShekels(agorot)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${agorot < 0 ? '-' : ''}₪${grouped}`;
 }
 
 function formatAgorotInput(agorot) {
-  const shekels = Math.floor(Math.abs(agorot) / 100);
-  const cents = Math.abs(agorot) % 100;
-  if (cents === 0) return String(shekels);
-  return `${shekels}.${String(cents).padStart(2, '0')}`;
+  return String(wholeShekels(agorot));
 }
 
 function formatRate(hundredths) {

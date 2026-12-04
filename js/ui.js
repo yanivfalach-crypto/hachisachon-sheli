@@ -541,7 +541,7 @@ function parentChild(child, today) {
       label: 'הפקדה חודשית (₪)',
       value: draft.monthly,
       error: errors[`monthly-${child.id}`],
-      extra: { inputmode: 'decimal', dir: 'ltr' },
+      extra: { type: 'number', inputmode: 'numeric', step: '1', min: '0', dir: 'ltr' },
       onInput: (value) => { draft.monthly = value; },
     }),
     labeledInput({
@@ -837,7 +837,7 @@ function txSheet() {
       value: draft.amount,
       error: errors.amount,
       autofocus: !errors.pin,
-      extra: { inputmode: 'decimal', dir: 'ltr' },
+      extra: { type: 'number', inputmode: 'numeric', step: '1', min: '0', dir: 'ltr' },
       onInput: (value) => { draft.amount = value; },
     }),
     labeledInput({
@@ -974,7 +974,7 @@ function editSheet() {
       label: 'סכום היעד (₪)',
       value: draft.goalAmount,
       error: errors.goalAmount,
-      extra: { inputmode: 'decimal', dir: 'ltr' },
+      extra: { type: 'number', inputmode: 'numeric', step: '1', min: '0', dir: 'ltr' },
       onInput: (value) => { draft.goalAmount = value; },
     }),
     el('button', { type: 'submit', class: 'btn btn-child', text: 'לשמור' }),
@@ -1087,12 +1087,14 @@ function dots(percent) {
 function labeledInput({ id, label, type = 'text', value, error, onInput, extra = {}, autofocus = false }) {
   const input = el('input', {
     id,
-    type,
+    type: extra.type || type,
     value,
     class: extra.class || '',
     on: { input: (event) => onInput(event.target.value) },
     attrs: {
       inputmode: extra.inputmode || null,
+      step: extra.step || null,
+      min: extra.min || null,
       maxlength: extra.maxlength || null,
       autocomplete: 'off',
       dir: extra.dir || null,

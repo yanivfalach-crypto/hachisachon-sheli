@@ -14,6 +14,8 @@
   var projectBalance = logic.projectBalance;
   var forecastFrom = logic.forecastFrom;
   var forecastChild = logic.forecastChild;
+  var formatAgorot = logic.formatAgorot;
+  var formatAgorotInput = logic.formatAgorotInput;
   var remainingAgorot = logic.remainingAgorot;
   var sanitizeState = logic.sanitizeState;
   var migrateLegacyNames = logic.migrateLegacyNames;
@@ -66,6 +68,20 @@ function seedDeposit(amountAgorot, date = '2025-11-15') {
 function runTests() {
   const tests = [];
   const test = (name, fn) => tests.push({ name, fn });
+
+  test('תצוגה בשקלים שלמים, מעוגלת לשקל הקרוב', () => {
+    eq(formatAgorot(0), '₪0');
+    eq(formatAgorot(10000), '₪100');
+    eq(formatAgorot(49), '₪0');
+    eq(formatAgorot(50), '₪1');
+    eq(formatAgorot(149), '₪1');
+    eq(formatAgorot(150), '₪2');
+    eq(formatAgorot(150050), '₪1,501');
+    eq(formatAgorot(-150), '-₪2');
+    eq(formatAgorotInput(150050), '1501');
+    eq(formatAgorotInput(10000), '100');
+    eq(parseMoney('20').agorot, 2000, 'הקלדה של שקל שלם נשמרת באגורות');
+  });
 
   test('ארבעת הילדים הם אביב, זיו, נעם ודניאלה', () => {
     const kids = defaultState().children;
