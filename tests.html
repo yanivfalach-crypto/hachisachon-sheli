@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>בדיקות · החסכון שלי</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="wrap">
+    <h1 class="title">בדיקות לוגיקה</h1>
+    <p id="summary" class="sub">מריצים…</p>
+    <ul id="results" class="history"></ul>
+  </main>
+  <script src="js/logic.js"></script>
+  <script src="js/logic.test.js"></script>
+  <script>
+    var results = SavingsTests.runTests();
+    var list = document.getElementById('results');
+    var passed = 0;
+    results.forEach(function (result) {
+      if (result.ok) passed += 1;
+      var item = document.createElement('li');
+      item.className = 'tx';
+      item.textContent = (result.ok ? 'עבר · ' : 'נכשל · ') + result.name + (result.ok ? '' : ' — ' + result.error);
+      list.appendChild(item);
+    });
+    var summary = document.getElementById('summary');
+    summary.textContent = passed + ' מתוך ' + results.length + ' עברו';
+    if (passed !== results.length) summary.className = 'field-error';
+  </script>
+</body>
+</html>
