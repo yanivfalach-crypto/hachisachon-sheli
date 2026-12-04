@@ -1,4 +1,4 @@
-var CACHE = 'my-savings-v2';
+var CACHE = 'my-savings-v3';
 var ASSETS = [
   './',
   './index.html',
