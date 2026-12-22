@@ -23,6 +23,8 @@
   var pinMatches = logic.pinMatches;
   var autoCreditId = logic.autoCreditId;
   var mergeCloud = logic.mergeCloud;
+  var isDefaultChildName = logic.isDefaultChildName;
+  var defaultChildName = logic.defaultChildName;
   var settleChild = logic.settleChild;
   var updateAllowance = logic.updateAllowance;
   var validateName = logic.validateName;
@@ -83,33 +85,36 @@ function runTests() {
     eq(parseMoney('20').agorot, 2000, 'הקלדה של שקל שלם נשמרת באגורות');
   });
 
-  test('ארבעת הילדים הם אביב, זיו, נעם ודניאלה', () => {
+  test('ארבעת הילדים הם ילד 1 עד ילד 4, והמזהים הפנימיים נשארים קבועים', () => {
     const kids = defaultState().children;
     eq(kids.map((child) => child.id).join(','), 'aviv,ziv,naomi,daniela');
-    eq(kids.map((child) => child.name).join(','), 'אביב,זיו,נעם,דניאלה');
-    assert(!kids.some((child) => child.name === 'נעמי' || child.name === 'נועם'));
+    eq(kids.map((child) => child.name).join(','), 'ילד 1,ילד 2,ילד 3,ילד 4');
+    eq(defaultChildName('aviv'), 'ילד 1');
+    eq(defaultChildName('daniela'), 'ילד 4');
+    assert(kids.every((child) => isDefaultChildName(child.id, child.name)));
+    assert(!isDefaultChildName('aviv', 'שם מותאם'));
   });
 
-  test('שם ברירת מחדל ישן נעמי הופך לנעם בלי לגעת במזהה או בהיסטוריה', () => {
+  test('שמות שמורים נשארים כמו שהם, בלי לגעת במזהה או בהיסטוריה', () => {
     const state = defaultState();
     const original = state.children[2];
-    original.name = 'נעמי';
+    original.name = 'שם שמור';
     original.transactions = [seedDeposit(2500, '2026-11-02')];
     const migrated = migrateLegacyNames(state);
-    assert(migrated.changed);
-    eq(migrated.state.children[2].name, 'נעם');
+    assert(!migrated.changed);
+    eq(migrated.state.children[2].name, 'שם שמור');
     eq(migrated.state.children[2].id, original.id);
     eq(migrated.state.children[2].transactions.length, 1);
     eq(migrated.state.children[2].transactions[0].amountAgorot, 2500);
     eq(balanceAgorot(migrated.state.children[2].transactions), 2500);
     const again = migrateLegacyNames(migrated.state);
     assert(!again.changed);
-    eq(again.state.children[2].name, 'נעם');
+    eq(again.state.children[2].name, 'שם שמור');
     const custom = defaultState();
-    custom.children[0].name = 'אביבי';
+    custom.children[0].name = 'שם מותאם';
     const kept = migrateLegacyNames(custom);
     assert(!kept.changed);
-    eq(kept.state.children[0].name, 'אביבי');
+    eq(kept.state.children[0].name, 'שם מותאם');
   });
 
   test('הפקדה מגדילה יתרה ומשיכה מקטינה', () => {
@@ -160,7 +165,7 @@ function runTests() {
 
   test('שם ריק נדחה וקוד חייב 4 ספרות', () => {
     assert(!validateName('   ').ok);
-    eq(validateName('  אביב ').name, 'אביב');
+    eq(validateName('  ילד 1 ').name, 'ילד 1');
     assert(!validatePin('123').ok);
     assert(!validatePin('12ab').ok);
     assert(!validatePin('12345').ok);
@@ -372,12 +377,12 @@ function runTests() {
     const local = defaultState();
     local.pin = '1234';
     local.pinUpdatedAt = '2026-05-01T00:00:00.000Z';
-    local.children[0].name = 'אביב שלי';
+    local.children[0].name = 'שם מקומי';
     local.children[0].updatedAt = '2026-06-01T00:00:00.000Z';
     local.children[0].transactions = [seedDeposit(4000, '2026-05-02')];
     const remoteChild = {
       ...local.children[0],
-      name: 'אבי',
+      name: 'שם מרוחק',
       updatedAt: '2026-07-01T00:00:00.000Z',
       transactions: [
         {
@@ -398,13 +403,33 @@ function runTests() {
       children: [remoteChild],
     };
     const merged = mergeCloud(local, remote);
-    eq(merged.children[0].name, 'אבי');
+    eq(merged.children[0].name, 'שם מרוחק');
     eq(merged.pin, hashPin('5678'));
     assert(pinMatches('5678', merged.pin));
     assert(!pinMatches('1234', merged.pin));
     eq(balanceAgorot(merged.children[0].transactions), 4000);
     eq(hashPin('1234'), hashPin('1234'));
     assert(hashPin('1234') !== hashPin('1235'));
+  });
+
+  test('שם ברירת מחדל מקומי לא מסתיר שם אמיתי שכבר שמור בענן', () => {
+    const local = defaultState();
+    local.children[0].updatedAt = '2026-08-01T00:00:00.000Z';
+    local.children[0].goal = { ...local.children[0].goal, name: 'יעד חדש' };
+    const remote = {
+      pin: null,
+      pinUpdatedAt: '',
+      children: [{
+        ...local.children[0],
+        name: 'שם מהגיליון',
+        updatedAt: '2026-07-01T00:00:00.000Z',
+        goal: { ...local.children[0].goal, name: 'יעד ישן' },
+      }],
+    };
+    const merged = mergeCloud(local, remote);
+    eq(merged.children[0].name, 'שם מהגיליון');
+    eq(merged.children[0].goal.name, 'יעד חדש');
+    eq(merged.children[0].id, 'aviv');
   });
 
   test('חודשים שבהם הסכום היה אפס לא משולמים אחר כך', () => {

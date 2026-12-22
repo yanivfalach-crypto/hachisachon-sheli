@@ -115,6 +115,81 @@
     return diffOps({ children: [], pin: '' }, state);
   }
 
+  function isPlaceholderName(id, name) {
+    return Boolean(logic.isDefaultChildName && logic.isDefaultChildName(id, name));
+  }
+
+  function remoteChildById(remoteChildren, id) {
+    return (remoteChildren || []).find(function (child) {
+      return String(child.id) === String(id);
+    }) || null;
+  }
+
+  function wouldOverwriteRemoteName(child, remoteChildren) {
+    if (!child || !isPlaceholderName(child.id, child.name)) return false;
+    var remote = remoteChildById(remoteChildren, child.id);
+    var remoteName = remote ? String(remote.name || '') : '';
+    return Boolean(remoteName && remoteName !== child.name);
+  }
+
+  function protectDefaultNameOverwrites(ops, state, remoteChildren) {
+    return (ops || []).map(function (op) {
+      if (!op || op.kind !== 'upsertChild' || !op.child) return op;
+      var localChild = (state.children || []).find(function (child) {
+        return child.id === op.child.id;
+      }) || null;
+      var outgoingName = localChild ? localChild.name : op.child.name;
+      var outgoingId = localChild ? localChild.id : op.child.id;
+      var remote = remoteChildById(remoteChildren, outgoingId);
+      if (
+        wouldOverwriteRemoteName({ id: outgoingId, name: outgoingName }, remoteChildren)
+        || wouldOverwriteRemoteName({ id: op.child.id, name: op.child.name }, remoteChildren)
+      ) {
+        if (localChild) {
+          return {
+            kind: 'upsertChild',
+            entityId: localChild.id,
+            at: localChild.updatedAt || op.at,
+            child: childPayload(Object.assign({}, localChild, { name: remote.name })),
+          };
+        }
+        return {
+          kind: op.kind,
+          entityId: op.entityId,
+          at: op.at,
+          child: Object.assign({}, op.child, { name: remote.name }),
+        };
+      }
+      if (!localChild) return op;
+      return {
+        kind: 'upsertChild',
+        entityId: localChild.id,
+        at: localChild.updatedAt || op.at,
+        child: childPayload(localChild),
+      };
+    });
+  }
+
+  function opsNeedNameGuard(ops) {
+    if (!ops.length) return true;
+    return ops.some(function (op) {
+      return op && op.kind === 'upsertChild' && op.child && isPlaceholderName(op.child.id, op.child.name);
+    });
+  }
+
+  function pullRemote() {
+    return post({ action: 'pull' }).then(function (remote) {
+      return remoteToState(remote);
+    });
+  }
+
+  function mergeRemote(remoteState) {
+    var merged = logic.mergeCloud(app.getState(), remoteState);
+    app.replaceState(merged);
+    lastState = app.getState();
+    return remoteState;
+  }
+
   function post(payload) {
     return fetch(config.url, {
       method: 'POST',
@@ -207,9 +282,19 @@
     syncing = true;
     config.status = 'pending';
     notify();
-    var ops = config.queue.slice();
-    if (!ops.length) ops = snapshotOps(app.getState());
-    return post({ action: 'push', ops: ops }).then(function () {
+    var queued = config.queue.slice();
+    var snapshot = !queued.length;
+    var prepare = opsNeedNameGuard(queued)
+      ? pullRemote().then(function (remoteState) {
+          mergeRemote(remoteState);
+          var ops = snapshot ? snapshotOps(app.getState()) : config.queue.slice();
+          return protectDefaultNameOverwrites(ops, app.getState(), remoteState.children);
+        })
+      : Promise.resolve(queued);
+    return prepare.then(function (ops) {
+      if (!ops.length) return null;
+      return post({ action: 'push', ops: ops });
+    }).then(function () {
       config.queue = [];
       persist();
       return post({ action: 'pull' });
