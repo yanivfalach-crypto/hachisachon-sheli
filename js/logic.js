@@ -12,6 +12,15 @@ const CREDIT_DAY = 1;
 const MAX_CATCH_UP_MONTHS = 240;
 const CHILD_IDS = ['aviv', 'ziv', 'naomi', 'daniela'];
 
+function defaultChildName(id) {
+  const index = CHILD_IDS.indexOf(id);
+  return index >= 0 ? `ילד ${index + 1}` : '';
+}
+
+function isDefaultChildName(id, name) {
+  return Boolean(id) && String(name || '') === defaultChildName(id);
+}
+
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const TX_TYPES = new Set(['deposit', 'withdrawal', 'monthly', 'interest']);
@@ -21,10 +30,10 @@ const TEMPLATE = {
   app: 'my-savings',
   pin: null,
   children: [
-    childTemplate('aviv', 'אביב', '#c65312', '🦊', 'אופניים', 50000, '🚲'),
-    childTemplate('ziv', 'זיו', '#0c7f6b', '🐻', 'לגו', 20000, '🧱'),
-    childTemplate('naomi', 'נעם', '#2f6fbe', '🦁', 'כדור', 15000, '⚽'),
-    childTemplate('daniela', 'דניאלה', '#d23b6e', '🦄', 'ספרים', 12000, '📚'),
+    childTemplate('aviv', defaultChildName('aviv'), '#c65312', '🦊', 'אופניים', 50000, '🚲'),
+    childTemplate('ziv', defaultChildName('ziv'), '#0c7f6b', '🐻', 'לגו', 20000, '🧱'),
+    childTemplate('naomi', defaultChildName('naomi'), '#2f6fbe', '🦁', 'כדור', 15000, '⚽'),
+    childTemplate('daniela', defaultChildName('daniela'), '#d23b6e', '🦄', 'ספרים', 12000, '📚'),
   ],
 };
 
@@ -678,14 +687,7 @@ function sanitizeChild(raw) {
 }
 
 function migrateLegacyNames(state) {
-  let changed = false;
-  const children = state.children.map((child) => {
-    if (child.name !== 'נעמי') return child;
-    changed = true;
-    return { ...child, name: 'נעם' };
-  });
-  if (!changed) return { state, changed: false };
-  return { state: { ...state, children }, changed: true };
+  return { state, changed: false };
 }
 
 function sanitizeState(input) {
@@ -749,7 +751,7 @@ function mergeChildRecord(local, remote) {
     .filter(Boolean)
     .sort()
     .pop() || '';
-  return {
+  const merged = {
     ...other,
     ...base,
     id: (local || remote).id,
@@ -760,6 +762,18 @@ function mergeChildRecord(local, remote) {
       [...((local && local.transactions) || []), ...((remote && remote.transactions) || [])],
     ),
   };
+  // A factory label must not hide a real name already stored for this child.
+  if (
+    isDefaultChildName(merged.id, merged.name)
+    && remote.name
+    && remote.name !== merged.name
+  ) {
+    merged.name = remote.name;
+    if (remote.updatedAt && isNewerStamp(remote.updatedAt, merged.updatedAt)) {
+      merged.updatedAt = remote.updatedAt;
+    }
+  }
+  return merged;
 }
 
 function mergeCloud(local, remote) {
@@ -775,5 +789,5 @@ function mergeCloud(local, remote) {
   };
 }
 
-  return { CREDIT_DAY, MAX_CATCH_UP_MONTHS, CHILD_IDS, defaultState, formatMonth, eligibleMonth, nextMonth, previousMonth, compareMonths, creditDate, todayISO, formatDate, formatHebrewMonth, formatAgorot, formatAgorotInput, formatRate, parseMoney, parseRate, balanceAgorot, remainingAgorot, progressPercent, interestAgorot, projectBalance, forecastFrom, forecastChild, nextCreditDateISO, validateName, validatePin, validateDate, validateNote, createId, applyManualTransaction, catchUpChild, settleChild, updateAllowance, settleState, migrateLegacyNames, sanitizeState, hashPin, pinMatches, autoCreditId, normalizeTransactionList, mergeCloud };
+  return { CREDIT_DAY, MAX_CATCH_UP_MONTHS, CHILD_IDS, defaultChildName, isDefaultChildName, defaultState, formatMonth, eligibleMonth, nextMonth, previousMonth, compareMonths, creditDate, todayISO, formatDate, formatHebrewMonth, formatAgorot, formatAgorotInput, formatRate, parseMoney, parseRate, balanceAgorot, remainingAgorot, progressPercent, interestAgorot, projectBalance, forecastFrom, forecastChild, nextCreditDateISO, validateName, validatePin, validateDate, validateNote, createId, applyManualTransaction, catchUpChild, settleChild, updateAllowance, settleState, migrateLegacyNames, sanitizeState, hashPin, pinMatches, autoCreditId, normalizeTransactionList, mergeCloud };
 });
